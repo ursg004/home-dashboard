@@ -128,6 +128,7 @@ body.locked .grip,body.locked .x.close{display:none}
 .td.due small{color:var(--warm)}.td.over small{color:#ff7b7b}
 .td.is-done .tt span{text-decoration:line-through;color:var(--dim)}
 .tdone{margin:10px 0 4px}
+.twho{align-items:center;padding:2px 0 6px;color:var(--dim);font-size:13px}.twho span{flex:1;color:var(--ink);font-weight:600;font-size:14px}
 .rem{display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
 .rem b{display:block;font-size:17px;font-weight:600}.rem small{color:var(--warm)}
 #remDlg{border-color:var(--warm)}
@@ -642,15 +643,20 @@ const todo = {
   list: [], mode: "loading", // "server" | "local" | "locked" | "loading" | "error"
   subs: new Set(),
   emit() { this.subs.forEach(f => f()); remind.check(); },
-  localGet() { try { return JSON.parse(localStorage.getItem("wxdash.todos") || "[]"); } catch { return []; } },
-  localSet(l) { try { localStorage.setItem("wxdash.todos", JSON.stringify(l)); } catch {} },
+  legacy: 0,
+  lkey() { return "wxdash.todos." + (S.person ? S.person.name.toLowerCase() : ""); },
+  localGet() { try { return JSON.parse(localStorage.getItem(this.lkey()) || "[]"); } catch { return []; } },
+  localSet(l) { try { localStorage.setItem(this.lkey(), JSON.stringify(l)); } catch {} },
+  hdrs() { return { "X-Dash-Key": S.key || "", "X-Todo-Name": encodeURIComponent(S.person ? S.person.name : ""), "X-Todo-Pin": S.person ? S.person.pin : "" }; },
+  take(j) { this.list = Array.isArray(j) ? j : j.items || []; this.legacy = j.legacy || 0; },
   async load() {
+    if (!S.person) { this.mode = "who"; this.list = []; this.emit(); return; }
     try {
-      const r = await fetch("/api/todos", { cache: "no-store", headers: { "X-Dash-Key": S.key || "" } });
+      const r = await fetch("/api/todos", { cache: "no-store", headers: this.hdrs() });
       if (r.status === 401) { this.mode = "locked"; this.list = []; }
       else if (r.status === 404 || !(r.headers.get("content-type") || "").includes("json")) { this.mode = "local"; this.list = this.localGet(); }
       else if (!r.ok) throw new Error(r.status);
-      else { this.mode = "server"; this.list = await r.json(); }
+      else { this.mode = "server"; this.take(await r.json()); }
     } catch { if (this.mode !== "server") { this.mode = "local"; this.list = this.localGet(); } }
     this.emit();
   },
@@ -664,9 +670,9 @@ const todo = {
       this.localSet(l); this.list = l; this.emit(); return;
     }
     try {
-      const r = await fetch("/api/todos", { method: "POST", headers: { "X-Dash-Key": S.key || "", "content-type": "application/json" }, body: JSON.stringify(body) });
+      const r = await fetch("/api/todos", { method: "POST", headers: { ...this.hdrs(), "content-type": "application/json" }, body: JSON.stringify(body) });
       if (!r.ok) throw new Error(r.status);
-      this.list = await r.json(); this.emit();
+      this.take(await r.json()); this.emit();
     } catch { alertBar("Couldn't save that change. Check the internet connection and try again."); }
   }
 };
@@ -693,7 +699,7 @@ const remind = {
   persist() { try { this.shown = this.shown.slice(-500); localStorage.setItem("wxdash.shown", JSON.stringify(this.shown)); localStorage.setItem("wxdash.snooze", JSON.stringify(this.snooze)); } catch {} },
   fire(it, key, reason) { if (this.shown.includes(key)) return false; this.shown.push(key); this.open.set(it.id, reason); return true; },
   check() {
-    if (todo.mode === "loading" || todo.mode === "locked") return;
+    if (todo.mode === "loading" || todo.mode === "locked" || todo.mode === "who") return;
     const n = nowParts(), now = Date.now(), before = this.open.size; let any = false;
     for (const it of todo.list) {
       if (it.done || !it.date || it.date > n.date) continue;
@@ -759,6 +765,18 @@ function mountTodo(body) {
       $("form", list).onsubmit = e => { e.preventDefault(); S.key = $("input", list).value.trim(); save(); api.refreshAll(); };
       return;
     }
+    if (todo.mode === "loading" || !S.person) { f.hidden = true; if (todo.mode === "loading") { list.innerHTML = '<p class="msg">Loading…</p>'; return; } }
+    if (todo.mode === "who") {
+      f.hidden = true;
+      list.innerHTML = `<form class="msg who"><p style="margin-top:0;color:var(--ink)"><b>Whose to-do list?</b></p>
+        <p style="margin-top:0">Type your name and a PIN of 4 or more digits. A new name and PIN starts a new list. Use the same name and PIN on another computer to open the same list.</p>
+        <div class="row"><input class="wn" placeholder="Name" aria-label="Name" maxlength="40" autocomplete="username" required>
+        <input class="wp" type="password" inputmode="numeric" pattern="[0-9]{4,12}" placeholder="PIN" aria-label="PIN" autocomplete="current-password" required>
+        <button class="tb" style="flex:none;height:42px">Open</button></div></form>`;
+      for (const i of list.querySelectorAll("input")) i.style.cssText = "background:var(--bg);border:1px solid var(--line);border-radius:10px;height:42px;padding:0 12px;font-size:16px";
+      $("form", list).onsubmit = e => { e.preventDefault(); S.person = { name: $(".wn", list).value.trim(), pin: $(".wp", list).value.trim() }; save(); remind.open.clear(); todo.load(); };
+      return;
+    }
     f.hidden = false;
     const today = nowParts().date, all = sortTodos(todo.list), open = all.filter(x => !x.done), done = all.filter(x => x.done);
     const row = it => {
@@ -771,6 +789,17 @@ function mountTodo(body) {
       return d;
     };
     list.innerHTML = "";
+    const who = document.createElement("div"); who.className = "row twho";
+    who.innerHTML = `<span></span><button class="tb" style="flex:none;height:32px">Switch person</button>`;
+    $("span", who).textContent = S.person.name + "\u2019s list";
+    $("button", who).onclick = () => { delete S.person; save(); remind.open.clear(); remind.render(); todo.load(); };
+    list.appendChild(who);
+    if (todo.legacy && todo.mode === "server") {
+      const imp = document.createElement("div"); imp.className = "row tdone";
+      imp.innerHTML = `<button class="tb">Move ${todo.legacy} item${todo.legacy > 1 ? "s" : ""} from the old shared list into this list</button>`;
+      $("button", imp).onclick = () => todo.op({ op: "importLegacy" });
+      list.appendChild(imp);
+    }
     if (!open.length) list.insertAdjacentHTML("beforeend", '<p class="note" style="padding:4px 2px">Nothing to do. Nice.</p>');
     open.forEach(it => list.appendChild(row(it)));
     if (done.length) {
