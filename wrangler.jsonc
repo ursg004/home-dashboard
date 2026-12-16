@@ -4,8 +4,9 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  // Shared to-do list storage. The ID is not secret.
-  "kv_namespaces": [{ "binding": "TODOS", "id": "KV_NAMESPACE_ID" }],
+  // Shared to-do list storage. No ID: on the first deploy Wrangler creates the KV namespace
+  // automatically and keeps it linked on later deploys (automatic resource provisioning).
+  "kv_namespaces": [{ "binding": "TODOS" }],
   // Secrets (DASH_KEY, CAL_FAMILY, CAL_WORK) live only in Cloudflare and are kept on every deploy.
   "keep_vars": true
 }
