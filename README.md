@@ -11,3 +11,6 @@ Cloudflare Workers Builds is connected to this repo. Every push to `main` runs `
 
 ## Secrets (set in Cloudflare, never in this repo)
 `DASH_KEY` (passcode), `CAL_FAMILY`, `CAL_WORK` (calendar ICS links). Wrangler keeps them on each deploy.
+
+## Updating
+Edit files on `main` (or ask Claude). Cloudflare redeploys on every push.
