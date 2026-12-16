@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Weather dashboard</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* ======================================================================
+   SETTINGS EVERY COMPUTER STARTS WITH. Each computer can override these
+   from the gear button; its choices are saved in that browser only.
+   ====================================================================== */
+</style>
+<script>
+window.DASH_DEFAULTS = {
+  location: { name: "St. Louis area, MO 63144", lat: 38.6182, lon: -90.3489 },
+  units: "imperial",          // "imperial" or "metric"
+  radarSource: "nexrad",      // "nexrad" (US, NOAA via Iowa Mesonet) or "rainviewer" (worldwide)
+  // Calendars are read through the dashboard's server (/api/calendar?id=...), which keeps the
+  // private ICS links out of this page. Add more calendars here and they become panels.
+  calendars: [
+    { id: "family", title: "Family calendar" },
+    { id: "work", title: "Work calendar" }
+  ],
+  calendarEndpoint: "/api/calendar?id=",
+  calendarDays: 7,
+  // Sports teams: each becomes a schedule panel. sport/league/team are ESPN's codes.
+  teams: [
+    { id: "blues", title: "St. Louis Blues", sport: "hockey", league: "nhl", team: "stl", show: 8 },
+    { id: "chiefs", title: "Kansas City Chiefs", sport: "football", league: "nfl", team: "kc", show: 6 }
+  ],
+  timeZone: "America/Chicago"
+};
+</script>
+<style>
+:root{
+  --bg:#0b1220;--panel:#111a2e;--panel2:#16213a;--line:#24314f;
+  --ink:#e8eefc;--dim:#93a3c4;--accent:#4cc3ff;--warm:#ffb347;--cold:#7fb4ff;
+  --rad:14px;color-scheme:dark
+}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+header{height:52px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--line);background:#0d1527}
+header h1{font-size:17px;font-weight:600;margin:0;white-space:nowrap}
+#place{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#clock{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
+.tb{background:var(--panel2);border:1px solid var(--line);border-radius:10px;height:36px;padding:0 12px;display:inline-flex;align-items:center;gap:6px}
+.tb:hover{border-color:var(--accent)}
+.tb[aria-pressed=true]{background:var(--accent);color:#04121c;border-color:var(--accent)}
+.tb:focus-visible,.x:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#board{position:relative;height:calc(100% - 52px);overflow:auto}
+#canvas{position:relative;min-height:100%}
+.panel{position:absolute;isolation:isolate;background:var(--panel);border:1px solid var(--line);border-radius:var(--rad);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 6px 24px #0006}
+.panel.moving{box-shadow:0 12px 40px #000a;border-color:var(--accent);z-index:9999!important;opacity:.95}
+.ph{height:38px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;border-bottom:1px solid var(--line);user-select:none;touch-action:none}
+.ph b{font-weight:600;font-size:14px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body:not(.locked) .ph{cursor:grab}
+.x{background:none;border:0;color:var(--dim);width:28px;height:28px;border-radius:8px}
+.x:hover{background:var(--panel2);color:var(--ink)}
+.pb{flex:1;position:relative;overflow:auto}
+.grip{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:500;
+  background:linear-gradient(135deg,transparent 55%,var(--dim) 55%,var(--dim) 62%,transparent 62%,transparent 72%,var(--dim) 72%,var(--dim) 79%,transparent 79%)}
+body.locked .grip,body.locked .x.close{display:none}
+#ghost{position:absolute;z-index:9998!important;border:2px dashed var(--accent);border-radius:var(--rad);pointer-events:none;display:none;background:#4cc3ff11}
+.msg{padding:16px;color:var(--dim)}
+/* radar */
+.map{position:absolute;inset:0}
+.leaflet-container{background:#0b1220;font:inherit}
+.rbar{position:absolute;left:10px;right:10px;bottom:24px;z-index:600;display:flex;gap:8px;align-items:center;background:#0b1220d9;border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+.rbar input[type=range]{flex:1;accent-color:var(--accent)}
+.rbar span{font-variant-numeric:tabular-nums;font-size:13px;color:var(--dim);white-space:nowrap}
+.rbar button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;width:34px;height:30px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--warm);border:2px solid #fff}
+/* daily weather */
+.now{display:flex;gap:16px;align-items:center;padding:14px 16px 6px;flex-wrap:wrap}
+.now svg{width:72px;height:72px;flex:none}
+.big{font-size:52px;font-weight:600;line-height:1}
+.cond{font-size:17px;font-weight:500}
+.sub{color:var(--dim);font-size:13px}
+.facts{display:flex;flex-wrap:wrap;gap:6px 16px;padding:4px 16px 10px;color:var(--dim);font-size:13px}
+.facts b{color:var(--ink);font-weight:500}
+.hours{display:flex;gap:4px;overflow-x:auto;padding:4px 12px 10px;border-bottom:1px solid var(--line)}
+.hr{flex:none;width:52px;text-align:center;font-size:12px;color:var(--dim)}
+.hr svg{width:28px;height:28px;display:block;margin:2px auto}
+.hr b{color:var(--ink);font-weight:500;font-size:14px}
+.days{padding:6px 12px 12px;container-type:inline-size}
+.day{display:grid;grid-template-columns:3.6em 28px 2.8em minmax(0,1fr) 2.4em 2.6em;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid #1c2742}
+.day:last-child{border:0}
+.day svg{width:28px;height:28px}
+.day .p{color:var(--accent);font-size:12px;text-align:right}
+.day .lo{color:var(--dim);text-align:right}
+.day .hi{text-align:right;font-weight:600}
+.track{height:6px;border-radius:3px;background:#1c2742;position:relative}
+.track i{position:absolute;top:0;bottom:0;border-radius:3px;background:linear-gradient(90deg,var(--cold),var(--warm))}
+.today{font-weight:600}
+@container (max-width:300px){.day{grid-template-columns:3.4em 28px 2.6em 2.4em 2.6em}.track{display:none}}
+/* calendar */
+.cal{padding:4px 14px 10px}
+.cal h3{font-size:13px;font-weight:600;color:var(--accent);margin:12px 0 4px}
+.ev{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:8px;padding:6px 0;border-bottom:1px solid #1c2742}
+.ev .when{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;padding-top:1px}
+.ev b{font-weight:500;display:block}
+.ev small{color:var(--dim);display:block;font-size:13px}
+.ev.past{opacity:.45}
+/* team schedules */
+.team{padding:8px 14px 10px}
+.team h3{font-size:13px;font-weight:600;color:var(--accent);margin:12px 0 4px}
+.th{display:flex;gap:10px;align-items:center}
+.th b{display:block;font-size:16px}.th small{color:var(--dim);font-size:13px}
+.gm{display:grid;grid-template-columns:6.4em 22px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #1c2742}
+.gm .gd{color:var(--dim);font-size:13px}
+.gm .op{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gm .gr{text-align:right}.gm .gr b{display:block;font-weight:500;font-variant-numeric:tabular-nums}.gm .gr small{color:var(--dim);font-size:12px}
+.gm .w{color:#5fd38d}.gm .l{color:#ff7b7b}.gm .live{color:var(--warm)}
+.gm.past{opacity:.75}
+/* to-do */
+.tadd{padding:12px 14px 6px;display:grid;gap:8px;border-bottom:1px solid var(--line)}
+.tadd input{background:var(--bg);border:1px solid var(--line);border-radius:10px;height:40px;padding:0 10px;font-size:16px;color-scheme:dark}
+.tlist{padding:6px 14px 12px}
+.td{display:grid;grid-template-columns:24px minmax(0,1fr) 28px;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #1c2742}
+.td input{width:20px;height:20px;accent-color:var(--accent)}
+.td .tt span{display:block;overflow-wrap:anywhere}.td small{color:var(--dim);font-size:12px}
+.td.due small{color:var(--warm)}.td.over small{color:#ff7b7b}
+.td.is-done .tt span{text-decoration:line-through;color:var(--dim)}
+.tdone{margin:10px 0 4px}
+.rem{display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rem b{display:block;font-size:17px;font-weight:600}.rem small{color:var(--warm)}
+#remDlg{border-color:var(--warm)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#3a1d22;border:1px solid #ff7b7b;color:var(--ink);padding:10px 16px;border-radius:10px;z-index:99999}
+/* clock panel */
+.clk{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:8px}
+.clk .t{font-size:clamp(28px,9cqw,96px);font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+.clk .d{color:var(--dim);margin-top:6px}
+.pb.cq{container-type:size}
+/* dialogs */
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:0;width:min(460px,94vw)}
+dialog::backdrop{background:#000a}
+.dh{display:flex;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}
+.dh h2{margin:0;font-size:17px;flex:1}
+.db{padding:16px;display:grid;gap:14px}
+.db label{display:grid;gap:6px;font-size:13px;color:var(--dim)}
+.db input,.db select{background:var(--bg);border:1px solid var(--line);border-radius:10px;height:42px;padding:0 12px;font-size:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1}
+#results button{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:6px}
+#results button:hover{border-color:var(--accent)}
+.chk{display:flex!important;grid-template-columns:none;align-items:center;gap:10px!important;color:var(--ink)!important;font-size:15px!important}
+.chk input{width:20px;height:20px;accent-color:var(--accent)}
+.note{font-size:12px;color:var(--dim)}
+@media(max-width:640px){header h1,#clock,#place{display:none}.tb{white-space:nowrap;padding:0 10px}header{justify-content:flex-end}}
+#canvas.stack{height:auto!important;padding:8px 0}
+#canvas.stack .panel{position:relative;left:auto!important;top:auto!important;width:auto!important;margin:0 8px 10px;z-index:auto!important}
+#canvas.stack .grip,#canvas.stack .x.close{display:none}
+#canvas.stack .ph{cursor:default}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Weather dashboard</h1>
+  <span id="place"></span>
+  <span id="clock"></span>
+  <button class="tb" id="lockBtn" aria-pressed="false" title="Lock the layout so panels can't be moved by accident">Lock layout</button>
+  <button class="tb" id="panelsBtn" title="Show or hide panels">Panels</button>
+  <button class="tb" id="setBtn" title="Settings for this computer" aria-label="Settings">&#9881; Settings</button>
+</header>
+<div id="board"><div id="canvas"><div id="ghost"></div></div></div>
+
+<dialog id="setDlg">
+  <div class="dh"><h2>Settings for this computer</h2><button class="x" data-close aria-label="Close">&#10005;</button></div>
+  <form class="db" id="setForm">
+    <label>Find a location (city or ZIP)
+      <div class="row"><input id="q" placeholder="e.g. Naperville or 60540" autocomplete="off"><button class="tb" style="flex:none" id="qBtn">Search</button></div>
+    </label>
+    <div id="results"></div>
+    <div class="note" id="curLoc"></div>
+    <div class="row">
+      <label>Units<select id="units"><option value="imperial">°F, mph, in</option><option value="metric">°C, km/h, mm</option></select></label>
+      <label>Radar source<select id="rsrc"><option value="nexrad">US NEXRAD (NOAA)</option><option value="rainviewer">Worldwide (RainViewer)</option></select></label>
+    </div>
+    <div class="row">
+      <button type="button" class="tb" id="resetLayout">Reset panel layout</button>
+      <button type="button" class="tb" id="forgetKey">Forget passcode</button>
+      <button type="button" class="tb" id="resetAll">Reset everything</button>
+    </div>
+    <p class="note">These settings and your panel sizes and positions are saved in this browser only, so each computer keeps its own arrangement.</p>
+  </form>
+</dialog>
+
+<dialog id="panDlg">
+  <div class="dh"><h2>Panels</h2><button class="x" data-close aria-label="Close">&#10005;</button></div>
+  <div class="db" id="panList"></div>
+</dialog>
+
+<dialog id="remDlg">
+  <div class="dh"><h2>Reminder</h2><button class="x" id="remClose" aria-label="Dismiss">&#10005;</button></div>
+  <div class="db"><div id="remList"></div><button class="tb" id="remDismiss">Dismiss</button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+/* ---------------- storage (per browser = per computer) ---------------- */
+const KEY = "wxdash.v1";
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+let S = load();
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+const cfg = () => ({ ...DASH_DEFAULTS, ...(S.cfg || {}) });
+const setCfg = (k, v) => { S.cfg = { ...(S.cfg || {}), [k]: v }; save(); };
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/* ---------------- weather icons (inline SVG) ---------------- */
+const SUN = '<circle cx="24" cy="24" r="9" fill="#ffc94d"/><g stroke="#ffc94d" stroke-width="3" stroke-linecap="round"><path d="M24 5v5M24 38v5M5 24h5M38 24h5M10.6 10.6l3.5 3.5M33.9 33.9l3.5 3.5M10.6 37.4l3.5-3.5M33.9 14.1l3.5-3.5"/></g>';
+const MOON = '<path d="M30 8a16 16 0 1 0 10 26A14 14 0 0 1 30 8z" fill="#cdd8f6"/>';
+const CLOUD = (y = 0, c = "#c9d4ea") => `<path transform="translate(0 ${y})" d="M14 36h21a8 8 0 0 0 0-16 11 11 0 0 0-21-2 8 8 0 0 0 0 18z" fill="${c}"/>`;
+const drops = c => `<g stroke="${c}" stroke-width="3" stroke-linecap="round"><path d="M17 40l-2 5M25 40l-2 5M33 40l-2 5"/></g>`;
+const flakes = '<g fill="#fff"><circle cx="16" cy="42" r="2.2"/><circle cx="24" cy="45" r="2.2"/><circle cx="32" cy="42" r="2.2"/></g>';
+const ICON = {
+  clear: n => n ? MOON : SUN,
+  partly: n => `<g transform="translate(-6 -6) scale(.8)">${n ? MOON : SUN}</g>` + CLOUD(4),
+  cloud: () => CLOUD(0, "#aab6cf"),
+  fog: () => CLOUD(-4, "#aab6cf") + '<g stroke="#93a3c4" stroke-width="3" stroke-linecap="round"><path d="M10 38h28M14 44h22"/></g>',
+  drizzle: () => CLOUD(-4) + '<g stroke="#7fc8ff" stroke-width="2.5" stroke-linecap="round"><path d="M18 39l-1 3M26 39l-1 3M34 39l-1 3"/></g>',
+  rain: () => CLOUD(-4) + drops("#4cc3ff"),
+  snow: () => CLOUD(-4) + flakes,
+  storm: () => CLOUD(-4, "#8e9ab5") + '<path d="M25 30l-6 9h5l-3 8 9-11h-5l3-6z" fill="#ffd23f"/>'
+};
+// WMO weather codes used by Open-Meteo
+const WMO = c => c === 0 ? ["clear", "Clear"] : c === 1 ? ["partly", "Mostly clear"] : c === 2 ? ["partly", "Partly cloudy"] : c === 3 ? ["cloud", "Cloudy"]
+  : c <= 48 ? ["fog", "Fog"] : c <= 57 ? ["drizzle", "Drizzle"] : c <= 67 ? ["rain", c >= 66 ? "Freezing rain" : "Rain"]
+  : c <= 77 ? ["snow", "Snow"] : c <= 82 ? ["rain", "Rain showers"] : c <= 86 ? ["snow", "Snow showers"] : ["storm", "Thunderstorms"];
+const icon = (code, night) => { const [k] = WMO(code); return `<svg viewBox="0 0 48 48" aria-hidden="true">${ICON[k](night)}</svg>`; };
+
+/* ---------------- panel registry: add new panels here ---------------- */
+// Each panel: title, default layout {x,w as fraction of width; y,h in px}, and mount(body, api) -> optional {update(), resize(), destroy()}
+const PANELS = {
+  radar: { title: "Weather radar", def: { x: 0, y: 0, w: .5, h: 520 }, mount: mountRadar },
+  today: { title: "Today's weather", def: { x: .5, y: 0, w: .25, h: 520 }, mount: mountToday },
+  week: { title: "Weekly weather", def: { x: .75, y: 0, w: .25, h: 520 }, mount: mountWeek },
+  todo: { title: "To-do list", def: { x: .666, y: 920, w: .334, h: 420 }, mount: mountTodo },
+  life360: { title: "Family locations", def: { x: .666, y: 530, w: .334, h: 380 }, mount: mountLife360 },
+  clock: { title: "Clock", def: { x: 0, y: 920, w: .333, h: 170 }, mount: mountClock, off: true }
+};
+DASH_DEFAULTS.teams.forEach((tm, k) => {
+  PANELS["team-" + tm.id] = { title: tm.title + " schedule", def: { x: k * .333, y: 920, w: .333, h: 420 }, mount: b => mountTeam(b, tm) };
+});
+DASH_DEFAULTS.calendars.forEach((c, k) => {
+  PANELS["cal-" + c.id] = { title: c.title, def: { x: k * .333, y: 530 + Math.floor(k / 2) * 390, w: .333, h: 380 }, mount: b => mountCalendar(b, c) };
+});
+
+/* ---------------- layout engine ---------------- */
+const canvas = $("#canvas"), board = $("#board"), ghost = $("#ghost");
+const SNAPX = 1 / 48, SNAPY = 10, MINW = 220, MINH = 140;
+const live = {};
+const lay = id => ({ ...PANELS[id].def, ...((S.layout || {})[id] || {}) });
+const shown = id => (S.shown && id in S.shown) ? S.shown[id] : !PANELS[id].off;
+const W = () => canvas.clientWidth;
+
+function place(el, L) {
+  const w = W();
+  el.style.left = (L.x * w) + "px"; el.style.top = L.y + "px";
+  el.style.width = Math.max(MINW, L.w * w - 8) + "px"; el.style.height = L.h + "px";
+  if (L.z) el.style.zIndex = L.z;
+}
+let topZ = 1;
+const narrow = () => W() < 700;
+function fitCanvas() {
+  canvas.classList.toggle("stack", narrow());
+  let b = 0;
+  for (const id in live) { const L = lay(id); b = Math.max(b, L.y + L.h); }
+  canvas.style.height = (b + 40) + "px";
+}
+function addPanel(id) {
+  const P = PANELS[id];
+  const el = document.createElement("section");
+  el.className = "panel"; el.dataset.id = id;
+  el.innerHTML = `<div class="ph"><b>${esc(P.title)}</b><button class="x close" title="Hide panel" aria-label="Hide ${esc(P.title)}">&#10005;</button></div><div class="pb"></div><div class="grip" title="Drag to resize"></div>`;
+  canvas.appendChild(el);
+  place(el, lay(id));
+  const inst = P.mount($(".pb", el), api) || {};
+  live[id] = { el, inst };
+  $(".close", el).onclick = () => togglePanel(id, false);
+  drag(el, $(".ph", el), "move", id);
+  drag(el, $(".grip", el), "size", id);
+  fitCanvas();
+}
+function removePanel(id) {
+  const p = live[id]; if (!p) return;
+  p.inst.destroy && p.inst.destroy(); p.el.remove(); delete live[id]; fitCanvas();
+}
+function togglePanel(id, on) {
+  S.shown = { ...(S.shown || {}), [id]: on }; save();
+  on ? addPanel(id) : removePanel(id);
+}
+function drag(el, handle, mode, id) {
+  handle.addEventListener("pointerdown", e => {
+    if (document.body.classList.contains("locked") || narrow() || e.button !== 0 || e.target.closest("button")) return;
+    e.preventDefault(); handle.setPointerCapture(e.pointerId);
+    const w = W(), L0 = lay(id), sx = e.clientX, sy = e.clientY;
+    let L = { ...L0, z: ++topZ };
+    el.style.zIndex = L.z;
+    el.classList.add("moving"); ghost.style.display = "block"; place(ghost, L0);
+    const mv = ev => {
+      const dx = (ev.clientX - sx) / w, dy = ev.clientY - sy;
+      if (mode === "move") {
+        L.x = Math.min(Math.max(0, L0.x + dx), 1 - L0.w); L.y = Math.max(0, L0.y + dy);
+        el.style.left = (L.x * w) + "px"; el.style.top = L.y + "px";
+      } else {
+        L.w = Math.min(Math.max(MINW / w, L0.w + dx), 1 - L0.x); L.h = Math.max(MINH, L0.h + dy);
+        el.style.width = Math.max(MINW, L.w * w - 8) + "px"; el.style.height = L.h + "px";
+        live[id].inst.resize && live[id].inst.resize();
+      }
+      const g = snap(L); place(ghost, g);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", mv); handle.removeEventListener("pointerup", up); handle.removeEventListener("pointercancel", up);
+      el.classList.remove("moving"); ghost.style.display = "none";
+      const g = snap(L);
+      S.layout = { ...(S.layout || {}), [id]: g }; save();
+      place(el, g); fitCanvas();
+      live[id].inst.resize && live[id].inst.resize();
+    };
+    handle.addEventListener("pointermove", mv); handle.addEventListener("pointerup", up); handle.addEventListener("pointercancel", up);
+  });
+}
+const snap = L => ({
+  x: Math.round(L.x / SNAPX) * SNAPX, w: Math.max(SNAPX, Math.round(L.w / SNAPX) * SNAPX),
+  y: Math.round(L.y / SNAPY) * SNAPY, h: Math.round(L.h / SNAPY) * SNAPY, z: L.z
+});
+const reflow = new ResizeObserver(() => { fitCanvas(); for (const id in live) { place(live[id].el, lay(id)); live[id].inst.resize && live[id].inst.resize(); } });
+reflow.observe(canvas);
+
+/* ---------------- shared api for panels ---------------- */
+const api = {
+  cfg,
+  // simple shared weather fetch so several panels can reuse one request
+  _wx: null, _wxAt: 0,
+  async weather(force) {
+    if (!force && this._wx && Date.now() - this._wxAt < 10 * 60e3) return this._wx;
+    const c = cfg(), L = c.location, imp = c.units === "imperial";
+    const u = "https://api.open-meteo.com/v1/forecast?latitude=" + L.lat + "&longitude=" + L.lon +
+      "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation" +
+      "&hourly=temperature_2m,weather_code,precipitation_probability,is_day" +
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,uv_index_max" +
+      "&timezone=auto&forecast_days=7" + (imp ? "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch" : "");
+    const r = await fetch(u); if (!r.ok) throw new Error("Forecast service returned " + r.status);
+    this._wx = await r.json(); this._wxAt = Date.now(); return this._wx;
+  },
+  refreshAll() { this._wx = null; todo.load(); for (const id in live) live[id].inst.update && live[id].inst.update(); updateHeader(); }
+};
+
+/* ---------------- Radar panel ---------------- */
+function mountRadar(body) {
+  body.innerHTML = '<div class="map"></div><div class="rbar"><button title="Play or pause" aria-label="Play or pause">&#9654;</button><input type="range" min="0" value="0" aria-label="Radar time"><span>Loading…</span></div>';
+  if (!window.L) { body.innerHTML = '<p class="msg">The map library could not load. Check the internet connection.</p>'; return {}; }
+  const c0 = cfg(), m = L.map($(".map", body), { zoomControl: true, attributionControl: true }).setView([c0.location.lat, c0.location.lon], 7);
+  // Esri dark gray canvas: free to use without a key, with attribution
+  const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/";
+  L.tileLayer(ESRI + "World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 12, attribution: 'Map &copy; <a href="https://www.esri.com/">Esri</a>, HERE, Garmin, &copy; OpenStreetMap contributors'
+  }).addTo(m);
+  m.createPane("labels"); m.getPane("labels").style.zIndex = 650; m.getPane("labels").style.pointerEvents = "none";
+  L.tileLayer(ESRI + "World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 12, pane: "labels" }).addTo(m);
+  const pin = L.marker([c0.location.lat, c0.location.lon], { icon: L.divIcon({ className: "", html: '<div class="dot"></div>', iconSize: [12, 12] }), interactive: false }).addTo(m);
+  const play = $(".rbar button", body), range = $(".rbar input", body), label = $(".rbar span", body);
+  let frames = [], i = 0, timer = null, playing = true, refresh = null;
+
+  function clear() { frames.forEach(f => m.removeLayer(f.layer)); frames = []; }
+  async function build() {
+    clear();
+    const src = cfg().radarSource;
+    try {
+      if (src === "rainviewer") {
+        const r = await fetch("https://api.rainviewer.com/public/weather-maps.json"); const j = await r.json();
+        frames = (j.radar && j.radar.past || []).map(f => ({
+          t: f.time * 1000,
+          layer: L.tileLayer(j.host + f.path + "/256/{z}/{x}/{y}/2/1_1.png", { opacity: 0, maxNativeZoom: 7, maxZoom: 12, attribution: '<a href="https://www.rainviewer.com/api.html">RainViewer</a>' })
+        }));
+      } else {
+        // NOAA NEXRAD composite from Iowa Environmental Mesonet: 55 min ago .. now, every 5 min
+        const now = Date.now() - (Date.now() % 300e3);
+        for (let k = 55; k >= 0; k -= 5) {
+          const lyr = k ? "nexrad-n0q-900913-m" + String(k).padStart(2, "0") + "m" : "nexrad-n0q-900913";
+          frames.push({ t: now - k * 60e3, layer: L.tileLayer("https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/" + lyr + "/{z}/{x}/{y}.png?_=" + now, { opacity: 0, maxZoom: 12, attribution: 'Radar: NOAA via <a href="https://mesonet.agron.iastate.edu/">Iowa Mesonet</a>' }) });
+        }
+      }
+    } catch (e) { label.textContent = "Radar unavailable"; return; }
+    frames.forEach(f => f.layer.addTo(m));
+    range.max = frames.length - 1; show(frames.length - 1);
+    if (playing) start();
+  }
+  function show(n) {
+    if (!frames.length) return;
+    frames.forEach((f, k) => f.layer.setOpacity(k === n ? .75 : 0));
+    i = n; range.value = n;
+    const mins = Math.round((Date.now() - frames[n].t) / 60e3);
+    label.textContent = new Date(frames[n].t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (n === frames.length - 1 ? " · latest" : " · " + mins + " min ago");
+  }
+  function start() {
+    stop(); playing = true; play.innerHTML = "&#10074;&#10074;";
+    timer = setInterval(() => show(i >= frames.length - 1 ? 0 : i + 1), 600);
+  }
+  function stop() { clearInterval(timer); timer = null; }
+  play.onclick = () => { if (timer) { stop(); playing = false; play.innerHTML = "&#9654;"; show(i); } else start(); };
+  range.oninput = () => { stop(); playing = false; play.innerHTML = "&#9654;"; show(+range.value); };
+  build(); refresh = setInterval(build, 5 * 60e3);
+  return {
+    update() { const c = cfg(); m.setView([c.location.lat, c.location.lon]); pin.setLatLng([c.location.lat, c.location.lon]); build(); },
+    resize() { m.invalidateSize(); },
+    destroy() { stop(); clearInterval(refresh); m.remove(); }
+  };
+}
+
+/* ---------------- Weather panels (today + weekly share one request) ---------------- */
+function wxPanel(body, render) {
+  body.innerHTML = '<p class="msg">Loading forecast…</p>';
+  async function update(force) {
+    let d;
+    try { d = await api.weather(force); } catch (e) { body.innerHTML = '<p class="msg">Could not load the forecast. Will retry shortly.</p>'; return; }
+    body.innerHTML = render(d, cfg().units === "imperial") +
+      `<p class="note" style="padding:0 16px 12px;margin:0">Forecast: <a style="color:var(--dim)" href="https://open-meteo.com/">Open-Meteo</a> · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>`;
+  }
+  update(); const t = setInterval(() => update(), 15 * 60e3 + Math.random() * 5e3);
+  return { update: () => update(), destroy: () => clearInterval(t) };
+}
+const R = Math.round, DEG = "°";
+function mountToday(body) {
+  return wxPanel(body, (d, imp) => {
+    const sp = imp ? "mph" : "km/h", pu = imp ? "in" : "mm";
+    const c = d.current, [, cond] = WMO(c.weather_code), dy = d.daily;
+    const hm = s => new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const dir = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(c.wind_direction_10m / 45) % 8];
+    const nowIdx = Math.max(0, d.hourly.time.findIndex(t => t >= c.time.slice(0, 13) + ":00"));
+    const hrs = d.hourly.time.slice(nowIdx, nowIdx + 12).map((t, k) => {
+      const j = nowIdx + k;
+      return `<div class="hr">${k ? new Date(t).toLocaleTimeString([], { hour: "numeric" }) : "Now"}${icon(d.hourly.weather_code[j], !d.hourly.is_day[j])}<b>${R(d.hourly.temperature_2m[j])}${DEG}</b><div style="color:var(--accent)">${d.hourly.precipitation_probability[j] ?? 0}%</div></div>`;
+    }).join("");
+    return `
+      <div class="now">${icon(c.weather_code, !c.is_day)}<div class="big">${R(c.temperature_2m)}${DEG}</div>
+        <div><div class="cond">${cond}</div><div class="sub">Feels like ${R(c.apparent_temperature)}${DEG}<br>High ${R(dy.temperature_2m_max[0])}${DEG} · Low ${R(dy.temperature_2m_min[0])}${DEG}</div></div></div>
+      <div class="facts"><span>Wind <b>${R(c.wind_speed_10m)} ${sp} ${dir}</b>${c.wind_gusts_10m > c.wind_speed_10m + 5 ? ` gusts <b>${R(c.wind_gusts_10m)}</b>` : ""}</span>
+        <span>Humidity <b>${c.relative_humidity_2m}%</b></span><span>Rain chance <b>${dy.precipitation_probability_max[0] ?? 0}%</b></span><span>Precip <b>${dy.precipitation_sum[0]} ${pu}</b></span>
+        <span>UV <b>${R(dy.uv_index_max[0] ?? 0)}</b></span><span>Sunrise <b>${hm(dy.sunrise[0])}</b></span><span>Sunset <b>${hm(dy.sunset[0])}</b></span></div>
+      <div class="hours">${hrs}</div>`;
+  });
+}
+function mountWeek(body) {
+  return wxPanel(body, d => {
+    const dy = d.daily, lo = Math.min(...dy.temperature_2m_min), hi = Math.max(...dy.temperature_2m_max), span = Math.max(1, hi - lo);
+    return '<div class="days">' + dy.time.map((t, k) => {
+      const a = dy.temperature_2m_min[k], b = dy.temperature_2m_max[k];
+      const name = k === 0 ? "Today" : new Date(t + "T12:00").toLocaleDateString([], { weekday: "short" });
+      return `<div class="day${k ? "" : " today"}" title="${WMO(dy.weather_code[k])[1]}"><span>${name}</span>${icon(dy.weather_code[k])}<span class="p">${dy.precipitation_probability_max[k] ?? 0}%</span>
+        <div class="track"><i style="left:${(a - lo) / span * 100}%;right:${100 - (b - lo) / span * 100}%"></i></div><span class="lo">${R(a)}${DEG}</span><span class="hi">${R(b)}${DEG}</span></div>`;
+    }).join("") + "</div>";
+  });
+}
+
+/* ---------------- Calendar panels (ICS feeds via the dashboard server) ---------------- */
+function parseICS(text) {
+  const lines = text.replace(/\r\n[ \t]/g, "").replace(/\n[ \t]/g, "").split(/\r?\n/);
+  const evs = []; let e = null;
+  for (const ln of lines) {
+    if (ln === "BEGIN:VEVENT") { e = { exdate: [] }; continue; }
+    if (ln === "END:VEVENT") { if (e && e.start) evs.push(e); e = null; continue; }
+    if (!e) continue;
+    const i = ln.indexOf(":"); if (i < 0) continue;
+    const [name, ...ps] = ln.slice(0, i).split(";"), val = ln.slice(i + 1);
+    const params = Object.fromEntries(ps.map(p => p.split("=")));
+    const unesc = v => v.replace(/\\n/gi, " ").replace(/\\([,;\\])/g, "$1");
+    if (name === "SUMMARY") e.title = unesc(val);
+    else if (name === "LOCATION") e.where = unesc(val);
+    else if (name === "UID") e.uid = val;
+    else if (name === "STATUS") e.status = val;
+    else if (name === "RRULE") e.rrule = Object.fromEntries(val.split(";").map(p => p.split("=")));
+    else if (name === "DTSTART") { e.start = icsDate(val, params); e.allDay = params.VALUE === "DATE" || /^\d{8}$/.test(val); }
+    else if (name === "DTEND") e.end = icsDate(val, params);
+    else if (name === "DURATION") e.dur = val;
+    else if (name === "EXDATE") val.split(",").forEach(v => e.exdate.push(+icsDate(v, params)));
+    else if (name === "RECURRENCE-ID") e.recid = +icsDate(val, params);
+  }
+  return evs;
+}
+// Times with a TZID are treated as this computer's local time (fine when the calendar and computer share a time zone).
+function icsDate(v, p = {}) {
+  const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/); if (!m) return null;
+  const [, y, mo, d, h = 0, mi = 0, s = 0, z] = m;
+  return z ? new Date(Date.UTC(+y, mo - 1, +d, +h, +mi, +s)) : new Date(+y, mo - 1, +d, +h, +mi, +s);
+}
+function durMs(s) {
+  const m = (s || "").match(/P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?/); if (!m) return 0;
+  return (((+m[1] || 0) * 7 + (+m[2] || 0)) * 86400 + (+m[3] || 0) * 3600 + (+m[4] || 0) * 60 + (+m[5] || 0)) * 1000;
+}
+// Expand events (including common repeat rules) into instances between from and to.
+function instances(evs, from, to) {
+  const out = [], overridden = new Set(evs.filter(e => e.recid).map(e => e.uid + "|" + e.recid));
+  const DAYS = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+  for (const e of evs) {
+    if (e.status === "CANCELLED") continue;
+    const len = e.end ? e.end - e.start : e.dur ? durMs(e.dur) : (e.allDay ? 864e5 : 0);
+    const push = s => { const en = new Date(+s + len); if (en > from && s < to && !e.exdate.includes(+s) && (e.recid || !overridden.has(e.uid + "|" + +s))) out.push({ ...e, s, en }); };
+    const r = e.rrule;
+    if (!r || e.recid) { push(e.start); continue; }
+    const iv = +(r.INTERVAL || 1), until = r.UNTIL ? icsDate(r.UNTIL) : null, max = r.COUNT ? +r.COUNT : Infinity;
+    const byday = r.BYDAY ? r.BYDAY.split(",").map(x => x.slice(-2)) : null;
+    let n = 0, cur = new Date(e.start), guard = 0;
+    const step = d => {
+      const x = new Date(d);
+      if (r.FREQ === "DAILY") x.setDate(x.getDate() + iv);
+      else if (r.FREQ === "WEEKLY") x.setDate(x.getDate() + 7 * iv);
+      else if (r.FREQ === "MONTHLY") x.setMonth(x.getMonth() + iv);
+      else if (r.FREQ === "YEARLY") x.setFullYear(x.getFullYear() + iv);
+      else return null;
+      return x;
+    };
+    while (cur && cur < to && n < max && guard++ < 5000) {
+      if (until && cur > until) break;
+      if (r.FREQ === "WEEKLY" && byday) {
+        const wk = new Date(cur); wk.setDate(wk.getDate() - wk.getDay()); // Sunday of this week
+        for (let k = 0; k < 7 && n < max; k++) {
+          const d = new Date(wk); d.setDate(wk.getDate() + k);
+          d.setHours(e.start.getHours(), e.start.getMinutes(), e.start.getSeconds());
+          if (!byday.some(b => DAYS[b] === d.getDay()) || d < e.start) continue;
+          if (until && d > until) break;
+          n++; push(d);
+        }
+      } else if (r.FREQ === "MONTHLY" && byday && /^-?\d/.test(r.BYDAY)) {
+        // e.g. 2TU = second Tuesday, -1FR = last Friday
+        const [, num, dd] = r.BYDAY.match(/^(-?\d)(\w\w)/), first = new Date(cur.getFullYear(), cur.getMonth(), 1, e.start.getHours(), e.start.getMinutes());
+        let d;
+        if (+num > 0) { d = new Date(first); d.setDate(1 + (DAYS[dd] - first.getDay() + 7) % 7 + (num - 1) * 7); }
+        else { d = new Date(cur.getFullYear(), cur.getMonth() + 1, 0, e.start.getHours(), e.start.getMinutes()); d.setDate(d.getDate() - (d.getDay() - DAYS[dd] + 7) % 7); }
+        if (d >= e.start && d.getMonth() === first.getMonth()) { n++; push(d); }
+      } else { n++; push(cur); }
+      cur = step(cur);
+    }
+  }
+  return out.sort((a, b) => a.s - b.s);
+}
+function mountCalendar(body, cal) {
+  body.innerHTML = '<p class="msg">Loading calendar…</p>';
+  async function update() {
+    const c = cfg();
+    let txt;
+    try {
+      const r = await fetch(c.calendarEndpoint + encodeURIComponent(cal.id), { cache: "no-store", headers: { "X-Dash-Key": S.key || "" } });
+      if (r.status === 401) { askKey(); return; }
+      if (!r.ok) throw new Error(r.status);
+      txt = await r.text();
+      if (!txt.includes("BEGIN:VCALENDAR")) throw new Error("not ics");
+    } catch (e) {
+      body.innerHTML = `<p class="msg">This calendar isn't connected yet. It loads once the dashboard runs on its server with this calendar's link set up.</p>`;
+      return;
+    }
+    const from = new Date(); from.setHours(0, 0, 0, 0);
+    const to = new Date(from); to.setDate(to.getDate() + c.calendarDays);
+    const list = instances(parseICS(txt), from, to);
+    if (!list.length) { body.innerHTML = `<p class="msg">Nothing scheduled in the next ${c.calendarDays} days.</p>`; return; }
+    const groups = {};
+    for (const ev of list) {
+      const d = ev.s < from ? new Date(from) : new Date(ev.s); d.setHours(0, 0, 0, 0);
+      (groups[+d] = groups[+d] || []).push(ev);
+    }
+    const tm = d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const now = new Date();
+    body.innerHTML = '<div class="cal">' + Object.keys(groups).sort().map(k => {
+      const d = new Date(+k), diff = Math.round((d - from) / 864e5);
+      const head = diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+      return `<h3>${head}</h3>` + groups[k].map(ev => `<div class="ev${ev.en < now ? " past" : ""}"><span class="when">${ev.allDay ? "All day" : tm(ev.s)}</span><span><b>${esc(ev.title || "(No title)")}</b>${ev.where ? `<small>${esc(ev.where)}</small>` : ""}</span></div>`).join("");
+    }).join("") + `</div><p class="note" style="padding:0 16px 12px;margin:0">Updated ${tm(new Date())}</p>`;
+  }
+  function askKey() {
+    body.innerHTML = `<form class="msg keyf"><p style="margin-top:0">Enter the dashboard passcode to show calendars on this computer.</p>
+      <div class="row"><input type="password" autocomplete="current-password" aria-label="Dashboard passcode" style="background:var(--bg);border:1px solid var(--line);border-radius:10px;height:42px;padding:0 12px;font-size:16px">
+      <button class="tb" style="flex:none;height:42px">Unlock</button></div>${S.key ? '<p class="note">That passcode didn\'t work.</p>' : ""}</form>`;
+    $("form", body).onsubmit = e => { e.preventDefault(); S.key = $("input", body).value.trim(); save(); api.refreshAll(); };
+  }
+  update(); const t = setInterval(update, 10 * 60e3);
+  return { update, destroy: () => clearInterval(t) };
+}
+
+/* ---------------- Family locations (Life360) placeholder ---------------- */
+function mountLife360(body) {
+  body.innerHTML = `<div class="msg"><p style="margin-top:0"><b style="color:var(--ink)">Not connected yet.</b></p>
+    <p>Life360 doesn't offer an official way for other apps to read family locations, so this panel is a placeholder for now.</p>
+    <p>Options we can look at: showing locations through Home Assistant (it has a community Life360 add-on), or using a service that does share locations with dashboards.</p></div>`;
+  return {};
+}
+
+/* ---------------- Team schedule panels (ESPN public schedule data) ---------------- */
+function mountTeam(body, tm) {
+  body.innerHTML = '<p class="msg">Loading schedule…</p>';
+  let t = null;
+  async function update() {
+    clearTimeout(t);
+    let j;
+    try {
+      const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${tm.sport}/${tm.league}/teams/${tm.team}/schedule`);
+      if (!r.ok) throw new Error(r.status);
+      j = await r.json();
+    } catch { body.innerHTML = '<p class="msg">Could not load the schedule. Will retry shortly.</p>'; t = setTimeout(update, 5 * 60e3); return; }
+    const tz = cfg().timeZone, now = Date.now(), ev = j.events || [];
+    const fmtD = d => d.toLocaleDateString([], { timeZone: tz, weekday: "short", month: "short", day: "numeric" });
+    const fmtT = d => d.toLocaleTimeString([], { timeZone: tz, hour: "numeric", minute: "2-digit" });
+    const row = (e, past) => {
+      const c = e.competitions[0], st = c.status && c.status.type || {}, me = c.competitors.find(x => x.team.id === j.team.id) || c.competitors[0];
+      const op = c.competitors.find(x => x !== me) || {}, d = new Date(e.date), home = me.homeAway === "home";
+      const sc = x => x.score ? (x.score.displayValue ?? x.score) : "";
+      const logo = op.team && op.team.logos && op.team.logos[0] ? `<img src="${esc(op.team.logos[0].href)}" alt="" width="22" height="22">` : "";
+      let right;
+      if (st.state === "in") right = `<b class="live">LIVE ${esc(sc(me))}–${esc(sc(op))}</b><small>${esc(st.shortDetail || "")}</small>`;
+      else if (st.state === "post") right = `<b class="${me.winner ? "w" : "l"}">${me.winner ? "W" : "L"} ${esc(sc(me))}–${esc(sc(op))}</b><small>${esc(st.shortDetail || "Final")}</small>`;
+      else right = `<b>${c.timeValid === false ? "TBD" : fmtT(d)}</b><small>${esc((c.broadcasts || []).map(b => b.media && b.media.shortName).filter(Boolean).slice(0, 2).join(", "))}</small>`;
+      return `<div class="gm${past ? " past" : ""}"><span class="gd">${fmtD(d)}</span>${logo}<span class="op">${home ? "vs" : "@"} ${esc(op.team ? op.team.shortDisplayName : "TBD")}</span><span class="gr">${right}</span></div>`;
+    };
+    const live = ev.some(e => (e.competitions[0].status || {}).type?.state === "in");
+    const next = ev.filter(e => (e.competitions[0].status || {}).type?.state !== "post" && (new Date(e.date) > now - 6 * 36e5)).slice(0, tm.show);
+    const last = ev.filter(e => (e.competitions[0].status || {}).type?.state === "post").slice(-1);
+    const T = j.team || {};
+    body.innerHTML = `<div class="team"><div class="th">${T.logo ? `<img src="${esc(T.logo)}" alt="" width="34" height="34">` : ""}<div><b>${esc(T.displayName || tm.title)}</b><small>${esc([T.recordSummary, T.standingSummary].filter(Boolean).join(" · "))}</small></div></div>
+      ${last.length ? '<h3>Last game</h3>' + row(last[0], true) : ""}
+      <h3>Upcoming</h3>${next.length ? next.map(e => row(e)).join("") : '<p class="note">No upcoming games listed. The season may be over.</p>'}</div>
+      <p class="note" style="padding:0 16px 12px;margin:0">Times are Central · Schedule data: ESPN · updated ${fmtT(new Date())}</p>`;
+    t = setTimeout(update, (live ? 2 : 15) * 60e3);
+  }
+  update();
+  return { update, destroy: () => clearTimeout(t) };
+}
+
+/* ---------------- To-do list (shared through the dashboard server) + reminders ---------------- */
+// Times are Central (cfg().timeZone). Date-only items due today (or overdue) remind at these hours:
+const NAG_HOURS = [8, 10, 12, 14, 16];
+const todo = {
+  list: [], mode: "loading", // "server" | "local" | "locked" | "loading" | "error"
+  subs: new Set(),
+  emit() { this.subs.forEach(f => f()); remind.check(); },
+  localGet() { try { return JSON.parse(localStorage.getItem("wxdash.todos") || "[]"); } catch { return []; } },
+  localSet(l) { try { localStorage.setItem("wxdash.todos", JSON.stringify(l)); } catch {} },
+  async load() {
+    try {
+      const r = await fetch("/api/todos", { cache: "no-store", headers: { "X-Dash-Key": S.key || "" } });
+      if (r.status === 401) { this.mode = "locked"; this.list = []; }
+      else if (r.status === 404 || !(r.headers.get("content-type") || "").includes("json")) { this.mode = "local"; this.list = this.localGet(); }
+      else if (!r.ok) throw new Error(r.status);
+      else { this.mode = "server"; this.list = await r.json(); }
+    } catch { if (this.mode !== "server") { this.mode = "local"; this.list = this.localGet(); } }
+    this.emit();
+  },
+  async op(body) {
+    if (this.mode === "local") {
+      let l = this.localGet();
+      if (body.op === "add") l.push({ ...body.item, done: false, created: Date.now() });
+      else if (body.op === "update") l = l.map(x => x.id === body.id ? { ...x, ...body.changes } : x);
+      else if (body.op === "delete") l = l.filter(x => x.id !== body.id);
+      else if (body.op === "clearDone") l = l.filter(x => !x.done);
+      this.localSet(l); this.list = l; this.emit(); return;
+    }
+    try {
+      const r = await fetch("/api/todos", { method: "POST", headers: { "X-Dash-Key": S.key || "", "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(r.status);
+      this.list = await r.json(); this.emit();
+    } catch { alertBar("Couldn't save that change. Check the internet connection and try again."); }
+  }
+};
+function alertBar(msg) { const b = $("#toast"); b.textContent = msg; b.hidden = false; clearTimeout(b._t); b._t = setTimeout(() => b.hidden = true, 6000); }
+// "now" as Central wall-clock parts
+function nowParts() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: cfg().timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}`, h: +p.hour };
+}
+const fmtDue = (it, today) => {
+  if (!it.date) return "";
+  const d = new Date(it.date + "T12:00"), t0 = new Date(today + "T12:00"), diff = Math.round((d - t0) / 864e5);
+  const day = diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : diff === -1 ? "Yesterday" : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() !== t0.getFullYear() ? "numeric" : undefined });
+  const tm = it.time ? " " + new Date("2000-01-01T" + it.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  return day + tm;
+};
+const sortTodos = l => [...l].sort((a, b) => (a.date || "9999") .localeCompare(b.date || "9999") || (a.time || "99").localeCompare(b.time || "99") || a.created - b.created);
+
+/* reminder engine: runs on every computer; which pop-ups were already shown is remembered per computer */
+const remind = {
+  shown: (() => { try { return JSON.parse(localStorage.getItem("wxdash.shown") || "[]"); } catch { return []; } })(),
+  snooze: (() => { try { return JSON.parse(localStorage.getItem("wxdash.snooze") || "{}"); } catch { return {}; } })(),
+  open: new Map(), // id -> reason, items currently in the pop-up
+  persist() { try { this.shown = this.shown.slice(-500); localStorage.setItem("wxdash.shown", JSON.stringify(this.shown)); localStorage.setItem("wxdash.snooze", JSON.stringify(this.snooze)); } catch {} },
+  fire(it, key, reason) { if (this.shown.includes(key)) return false; this.shown.push(key); this.open.set(it.id, reason); return true; },
+  check() {
+    if (todo.mode === "loading" || todo.mode === "locked") return;
+    const n = nowParts(), now = Date.now(), before = this.open.size; let any = false;
+    for (const it of todo.list) {
+      if (it.done || !it.date || it.date > n.date) continue;
+      const sz = this.snooze[it.id];
+      if (sz && now < sz) continue;
+      if (sz && now >= sz) { any = this.fire(it, `${it.id}|s${sz}`, "Snoozed reminder") || any; continue; }
+      const over = it.date < n.date;
+      if (it.time) {
+        if (over) any = this.fire(it, `${it.id}|${it.date}T${it.time}`, "Overdue") || any;
+        else if (it.time <= n.hm) any = this.fire(it, `${it.id}|${it.date}T${it.time}`, "Due now") || any;
+      } else {
+        const slot = NAG_HOURS.filter(h => h <= n.h).pop();
+        if (slot != null) any = this.fire(it, `${it.id}|${n.date}|${slot}`, over ? "Overdue" : "Due today") || any;
+      }
+    }
+    // drop pop-up entries that were completed or deleted elsewhere
+    for (const id of [...this.open.keys()]) { const it = todo.list.find(x => x.id === id); if (!it || it.done) this.open.delete(id); }
+    this.persist(); if (any || this.open.size !== before) this.render(any);
+  },
+  render(isNew) {
+    const dlg = $("#remDlg"), box = $("#remList");
+    if (!this.open.size) { if (dlg.open) dlg.close(); return; }
+    const today = nowParts().date;
+    box.innerHTML = "";
+    for (const [id, why] of this.open) {
+      const it = todo.list.find(x => x.id === id); if (!it) continue;
+      const row = document.createElement("div"); row.className = "rem";
+      row.innerHTML = `<div><b></b><small></small></div><div class="row"><button class="tb done">Done</button><button class="tb snz">Snooze 15 min</button></div>`;
+      $("b", row).textContent = it.text; $("small", row).textContent = why + (it.date ? " · " + fmtDue(it, today) : "");
+      $(".done", row).onclick = () => { this.open.delete(id); todo.op({ op: "update", id, changes: { done: true } }); };
+      $(".snz", row).onclick = () => { this.open.delete(id); this.snooze[id] = Date.now() + 15 * 60e3; this.persist(); this.render(); };
+      box.appendChild(row);
+    }
+    if (!dlg.open) dlg.showModal();
+    if (isNew) chime();
+  }
+};
+function chime() {
+  try {
+    const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain();
+    o.frequency.value = 880; g.gain.setValueAtTime(.0001, a.currentTime); g.gain.exponentialRampToValueAtTime(.2, a.currentTime + .02); g.gain.exponentialRampToValueAtTime(.0001, a.currentTime + .6);
+    o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + .65);
+  } catch {}
+}
+
+function mountTodo(body) {
+  body.innerHTML = `<form class="tadd"><input class="ttext" placeholder="Add a to-do…" aria-label="To-do" maxlength="500" required>
+    <div class="row"><input type="date" class="tdate" aria-label="Due date"><input type="time" class="ttime" aria-label="Due time (optional)"><button class="tb" style="flex:none">Add</button></div>
+    <p class="note" style="margin:0">Pick a date for a reminder. Leave the time empty to be reminded every 2 hours from 8 AM to 4 PM that day.</p></form><div class="tlist"></div>`;
+  const f = $(".tadd", body), list = $(".tlist", body);
+  $(".tdate", body).value = nowParts().date;
+  f.onsubmit = e => {
+    e.preventDefault();
+    const text = $(".ttext", body).value.trim(); if (!text) return;
+    const item = { id: Math.random().toString(36).slice(2) + Date.now().toString(36), text, date: $(".tdate", body).value, time: $(".tdate", body).value ? $(".ttime", body).value : "" };
+    todo.op({ op: "add", item }); $(".ttext", body).value = ""; $(".ttime", body).value = ""; $(".ttext", body).focus();
+  };
+  let showDone = false;
+  function render() {
+    if (todo.mode === "locked") {
+      f.hidden = true;
+      list.innerHTML = `<form class="msg"><p style="margin-top:0">Enter the dashboard passcode to see the to-do list on this computer.</p><div class="row"><input type="password" aria-label="Dashboard passcode" style="background:var(--bg);border:1px solid var(--line);border-radius:10px;height:42px;padding:0 12px;font-size:16px"><button class="tb" style="flex:none;height:42px">Unlock</button></div></form>`;
+      $("form", list).onsubmit = e => { e.preventDefault(); S.key = $("input", list).value.trim(); save(); api.refreshAll(); };
+      return;
+    }
+    f.hidden = false;
+    const today = nowParts().date, all = sortTodos(todo.list), open = all.filter(x => !x.done), done = all.filter(x => x.done);
+    const row = it => {
+      const d = document.createElement("div");
+      d.className = "td" + (it.done ? " is-done" : "") + (!it.done && it.date && it.date < today ? " over" : !it.done && it.date === today ? " due" : "");
+      d.innerHTML = `<input type="checkbox" aria-label="Done"><span class="tt"><span></span><small></small></span><button class="x" title="Delete" aria-label="Delete">&#10005;</button>`;
+      const cb = $("input", d); cb.checked = !!it.done; cb.onchange = () => todo.op({ op: "update", id: it.id, changes: { done: cb.checked } });
+      $(".tt span", d).textContent = it.text; $("small", d).textContent = fmtDue(it, today) + (it.date && !it.time && !it.done ? " · all day" : "");
+      $(".x", d).onclick = () => todo.op({ op: "delete", id: it.id });
+      return d;
+    };
+    list.innerHTML = "";
+    if (!open.length) list.insertAdjacentHTML("beforeend", '<p class="note" style="padding:4px 2px">Nothing to do. Nice.</p>');
+    open.forEach(it => list.appendChild(row(it)));
+    if (done.length) {
+      const t = document.createElement("div"); t.className = "row tdone";
+      t.innerHTML = `<button class="tb">${showDone ? "Hide" : "Show"} completed (${done.length})</button><button class="tb">Clear completed</button>`;
+      t.children[0].onclick = () => { showDone = !showDone; render(); };
+      t.children[1].onclick = () => todo.op({ op: "clearDone" });
+      list.appendChild(t);
+      if (showDone) done.forEach(it => list.appendChild(row(it)));
+    }
+    if (todo.mode === "local") list.insertAdjacentHTML("beforeend", '<p class="note">Saved on this computer only. Shared storage isn’t set up on the server yet.</p>');
+  }
+  todo.subs.add(render); render();
+  return { destroy: () => todo.subs.delete(render) };
+}
+
+/* ---------------- Clock panel (example of an extra panel) ---------------- */
+function mountClock(body) {
+  body.classList.add("cq");
+  body.innerHTML = '<div class="clk"><div class="t"></div><div class="d"></div></div>';
+  const tick = () => { const n = new Date(); $(".t", body).textContent = n.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); $(".d", body).textContent = n.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }); };
+  tick(); const t = setInterval(tick, 1000);
+  return { destroy: () => clearInterval(t) };
+}
+
+/* ---------------- header, dialogs, settings ---------------- */
+function updateHeader() { $("#place").textContent = cfg().location.name; }
+setInterval(() => { $("#clock").textContent = new Date().toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); }, 1000);
+
+const lockBtn = $("#lockBtn");
+const setLock = on => { document.body.classList.toggle("locked", on); lockBtn.setAttribute("aria-pressed", on); lockBtn.textContent = on ? "Layout locked" : "Lock layout"; };
+lockBtn.onclick = () => { S.locked = !S.locked; save(); setLock(S.locked); };
+
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = e => { e.preventDefault(); b.closest("dialog").close(); });
+const setDlg = $("#setDlg"), panDlg = $("#panDlg");
+
+$("#setBtn").onclick = () => {
+  const c = cfg();
+  $("#units").value = c.units; $("#rsrc").value = c.radarSource; $("#results").innerHTML = ""; $("#q").value = "";
+  $("#curLoc").textContent = "Current location: " + c.location.name;
+  setDlg.showModal(); $("#q").focus();
+};
+$("#setForm").onsubmit = e => { e.preventDefault(); search(); };
+$("#qBtn").onclick = e => { e.preventDefault(); search(); };
+async function search() {
+  const q = $("#q").value.trim(), out = $("#results"); if (!q) return;
+  out.innerHTML = '<p class="note">Searching…</p>';
+  if (/^\d{5}$/.test(q)) {
+    // US ZIP code: looked up through the dashboard server (zippopotam.us)
+    try {
+      const j = await (await fetch("/api/zip?z=" + q)).json(), pl = j.places[0];
+      const name = pl["place name"] + ", " + pl["state abbreviation"] + " " + q;
+      setCfg("location", { name, lat: +pl.latitude, lon: +pl.longitude }); setDlg.close(); api.refreshAll();
+    } catch { out.innerHTML = '<p class="note">That ZIP code was not found. Try the city name instead.</p>'; }
+    return;
+  }
+  try {
+    const r = await fetch("https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&format=json&name=" + encodeURIComponent(q));
+    const j = await r.json(), res = j.results || [];
+    if (!res.length) { out.innerHTML = '<p class="note">No places found. Try just the city name, like "Brentwood".</p>'; return; }
+    out.innerHTML = "";
+    res.forEach(p => {
+      const b = document.createElement("button"); b.type = "button";
+      const name = [p.name, p.admin1, p.country_code !== "US" ? p.country : ""].filter(Boolean).join(", ");
+      b.textContent = name + (p.postcodes ? " (" + p.postcodes.slice(0, 2).join(", ") + ")" : "");
+      b.onclick = () => { setCfg("location", { name, lat: p.latitude, lon: p.longitude }); setDlg.close(); api.refreshAll(); };
+      out.appendChild(b);
+    });
+  } catch { out.innerHTML = '<p class="note">Location search failed. Check the internet connection.</p>'; }
+}
+$("#units").onchange = e => { setCfg("units", e.target.value); api.refreshAll(); };
+$("#rsrc").onchange = e => { setCfg("radarSource", e.target.value); api.refreshAll(); };
+$("#resetLayout").onclick = () => { delete S.layout; save(); for (const id in live) place(live[id].el, lay(id)); fitCanvas(); api.refreshAll(); setDlg.close(); };
+$("#forgetKey").onclick = () => { delete S.key; save(); setDlg.close(); api.refreshAll(); };
+$("#resetAll").onclick = () => { S = {}; save(); location.reload(); };
+
+$("#panelsBtn").onclick = () => {
+  const list = $("#panList"); list.innerHTML = "";
+  for (const id in PANELS) {
+    const l = document.createElement("label"); l.className = "chk";
+    l.innerHTML = `<input type="checkbox" ${live[id] ? "checked" : ""}> ${esc(PANELS[id].title)}`;
+    $("input", l).onchange = e => togglePanel(id, e.target.checked);
+    list.appendChild(l);
+  }
+  panDlg.showModal();
+};
+
+$("#remClose").onclick = $("#remDismiss").onclick = () => { remind.open.clear(); $("#remDlg").close(); };
+$("#remDlg").addEventListener("cancel", () => remind.open.clear());
+/* ---------------- start ---------------- */
+setLock(!!S.locked); updateHeader();
+topZ = Math.max(1, ...Object.values(S.layout || {}).map(l => l.z || 0));
+for (const id in PANELS) if (shown(id)) addPanel(id);
+todo.load(); setInterval(() => todo.load(), 60e3); setInterval(() => remind.check(), 20e3);
+}
+</script>
+</body>
+</html>
